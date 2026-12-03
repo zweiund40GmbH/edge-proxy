@@ -36,7 +36,7 @@ Das externe Bridge-Netzwerk verbindet Compose-Projekte auf **demselben Docker-Ho
 
 ## Dateien und Voraussetzungen
 
-Im Stack-Verzeichnis liegen `compose.yml`, `.env` und diese `README.md`. Alle folgenden Compose-Befehle werden dort ausgeführt.
+Im Stack-Verzeichnis liegen `compose.yml` (Edge-Stack), `watchtower.compose.yml` (optionaler Update-Stack), `.env` und diese `README.md`. Alle folgenden Compose-Befehle werden dort ausgeführt. Für den Betrieb mit Portainer siehe [Einsatz mit Portainer](#einsatz-mit-portainer).
 
 Voraussetzungen:
 
@@ -143,20 +143,30 @@ Wichtige Regeln:
 
 ## HTTP, HTTPS und besondere Protokolle
 
-Es gibt absichtlich keinen globalen HTTP→HTTPS-Redirect. Jede Anwendung entscheidet über eigene Router, ob HTTP erlaubt oder auf HTTPS umgeleitet wird. Ein HTTPS-Router erzeugt nicht automatisch einen HTTP-Router.
+Der EntryPoint `web` (Port 80) leitet alle Anfragen global und permanent (301) auf HTTPS um. Anwendungen brauchen dafür keine eigenen Redirect-Labels. Die ACME-HTTP-01-Challenge auf Port 80 bedient Traefik weiterhin selbst.
 
-Für eine Anwendung, die HTTP auf HTTPS umleiten soll, zusätzlich folgende Labels an deren Dienst setzen:
+Der globale Redirect hat absichtlich die niedrige Priorität 10. Soll eine Anwendung ausnahmsweise per HTTP erreichbar sein, einen eigenen Router auf `web` ohne TLS mit höherer Priorität anlegen:
 
 ```yaml
-traefik.http.routers.example-web-http.rule: "Host(`${DASHBOARD_HOST:-app.example.com}`)"
+traefik.http.routers.example-web-http.rule: "Host(`legacy.example.com`)"
 traefik.http.routers.example-web-http.entrypoints: web
+traefik.http.routers.example-web-http.priority: "100"
 traefik.http.routers.example-web-http.service: example-web
-traefik.http.routers.example-web-http.middlewares: example-web-https
-traefik.http.middlewares.example-web-https.redirectscheme.scheme: https
-traefik.http.middlewares.example-web-https.redirectscheme.permanent: "true"
 ```
 
-Soll HTTP direkt funktionieren, einen separaten Router auf `web` ohne TLS und ohne Redirect-Middleware mit dem gewünschten Service verbinden.
+Ohne ausdrückliche Priorität kann der globale Redirect je nach Regellänge trotzdem gewinnen.
+
+### HSTS pro Anwendung
+
+HSTS wird absichtlich nicht global gesetzt, weil es HTTP-Ausnahmen für die betroffene Domain dauerhaft im Browser sperrt. Für Anwendungen, die ausschließlich per HTTPS erreichbar sind, am HTTPS-Router eine Header-Middleware zuweisen:
+
+```yaml
+traefik.http.routers.example-web.middlewares: example-web-hsts
+traefik.http.middlewares.example-web-hsts.headers.stsSeconds: "31536000"
+traefik.http.middlewares.example-web-hsts.headers.stsIncludeSubdomains: "false"
+```
+
+Mit kleinem `stsSeconds` beginnen und erst erhöhen, wenn sicher ist, dass die Domain dauerhaft nur HTTPS anbietet. `stsIncludeSubdomains` nur setzen, wenn das für alle Subdomains gilt.
 
 WebSocket-Upgrades werden unterstützt. Für MQTT über WebSocket muss der Router auf den im Broker konfigurierten WebSocket-Port zeigen. Natives MQTT auf Port `1883` ist davon unabhängig: Dieser Edge-Stack veröffentlicht keinen MQTT-TCP-Eingang. Natives MQTT erfordert eine separate Portfreigabe oder zusätzliche TCP-Router und EntryPoints.
 
@@ -384,6 +394,56 @@ docker run --rm \
 
 Nicht in ein aktiv beschriebenes Zertifikatsvolume zurückspielen. Diese lokale ACME-Datei nicht gleichzeitig durch mehrere Traefik-Instanzen beschreiben lassen.
 
+## Einsatz mit Portainer
+
+Beide Compose-Dateien lassen sich als Git-Stacks in Portainer betreiben. Portainer führt dabei `docker compose up` aus; die Befehle aus den übrigen Abschnitten entsprechen den Aktionen in der Portainer-Oberfläche.
+
+### Vorbereitung
+
+1. Netzwerk `edge` anlegen, falls es fehlt: in Portainer unter *Networks → Add network* mit Name `edge` und Treiber `bridge`, oder auf dem Host `docker network create edge`.
+2. Sicherstellen, dass die Ports 80 und 443 frei sind. Portainer selbst nutzt normalerweise 9443 bzw. 9000 und kollidiert nicht.
+3. Läuft der Edge-Stack bereits per CLI, ihn vorher mit `docker compose down` (ohne `-v`) stoppen. Das Volume `edge-certificates` bleibt erhalten und wird vom Portainer-Stack wiederverwendet.
+
+### Edge-Stack
+
+*Stacks → Add stack → Repository*:
+
+| Feld | Wert |
+| --- | --- |
+| Name | `edge` |
+| Repository URL | URL dieses Repositorys (bei privatem Repository mit Zugangsdaten bzw. Token) |
+| Repository reference | `refs/heads/main` |
+| Compose path | `compose.yml` |
+
+Unter *Environment variables* mindestens setzen:
+
+| Variable | Wert |
+| --- | --- |
+| `LETSENCRYPT_EMAIL` | Kontaktadresse für Let's Encrypt (Pflicht; ohne sie bricht der Deploy ab) |
+| `TRAEFIK_LOG_LEVEL` | optional, Standard `INFO` |
+
+Eine `.env` im Repository wird nicht benötigt und darf keine Zugangsdaten enthalten. Die Variablen werden in Portainer gespeichert.
+
+Optional *GitOps updates* aktivieren (Polling oder Webhook): Portainer deployt dann nach jedem Push auf `main` neu. Damit gelangen etwa neue Traefik-Tags automatisch auf den Server – Änderungen deshalb vor dem Push prüfen.
+
+### Watchtower-Stack (optional)
+
+Portainer kann beim Stack-Deploy keine Compose-Profile aktivieren; Watchtower liegt deshalb in einer eigenen Datei. Zweiten Stack anlegen:
+
+| Feld | Wert |
+| --- | --- |
+| Name | `edge-updates` |
+| Compose path | `watchtower.compose.yml` |
+| Variablen | `DOCKER_AUTH_CONFIG` (Pfad **auf dem Docker-Host**, z. B. `/root/.docker/config.json`), optional `WATCHTOWER_POLL_INTERVAL`, `WATCHTOWER_NOTIFICATION_URL` |
+
+Die Registry-Datei muss auf dem Host existieren, auf dem der Stack läuft; Portainer legt sie nicht an.
+
+### Hinweise
+
+- Anwendungs-Stacks werden in Portainer genauso angelegt wie hier beschrieben: externes Netzwerk `edge` deklarieren und Traefik-Labels setzen.
+- Portainer selbst hat ebenfalls vollen Zugriff auf den Docker-Socket. Die Portainer-Oberfläche nicht ungeschützt ins Internet stellen; wenn überhaupt, nur über Traefik mit zusätzlicher Absicherung oder per VPN.
+- Den Edge-Stack nicht über Portainer und gleichzeitig per CLI verwalten, sonst überschreiben sich die Konfigurationen gegenseitig.
+
 ## Fehlersuche
 
 | Symptom | Häufige Ursache / Prüfung |
@@ -413,4 +473,6 @@ docker network inspect edge
 - [Docker-Socket-Proxy](https://github.com/Tecnativa/docker-socket-proxy)
 - [Watchtower-Fork](https://github.com/nicholas-fedor/watchtower)
 - [Compose-Netzwerke](https://docs.docker.com/reference/compose-file/networks/)
+- [Portainer: Stack aus Git-Repository anlegen](https://docs.portainer.io/user/docker/stacks/add)
+- [Traefik Security Advisories](https://github.com/traefik/traefik/security/advisories)
 
