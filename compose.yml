@@ -14,6 +14,13 @@ services:
     image: ghcr.io/tecnativa/docker-socket-proxy:v0.5.0
     restart: unless-stopped
 
+    # Root-Dateisystem schreibgeschützt; der Entrypoint erzeugt haproxy.cfg in /tmp,
+    # HAProxy legt Laufzeitdateien in /run ab.
+    read_only: true
+    tmpfs:
+      - /run
+      - /tmp
+
     environment:
       LOG_LEVEL: warning
 
@@ -35,6 +42,9 @@ services:
     labels:
       traefik.enable: "false"
       com.centurylinklabs.watchtower.enable: "false"
+
+    security_opt:
+      - no-new-privileges:true
 
     logging: *default-logging
 
@@ -69,6 +79,11 @@ services:
 
       # Niedrige Priorität, damit explizite HTTP-Ausnahmen gewinnen.
       - "--entrypoints.web.http.redirections.entrypoint.priority=10"
+
+      # Header entfernen, deren Name einen anderen Header imitiert (z. B. X_Forwarded_For
+      # statt X-Forwarded-For). Sonst können Clients bei CGI/PHP/WSGI-Backends von Traefik
+      # gesetzte Header fälschen.
+      - "--global.aliasheadersstrategy=delete"
 
       # Automatische Zertifikate
       - "--certificatesresolvers.le.acme.email=${LETSENCRYPT_EMAIL:?LETSENCRYPT_EMAIL fehlt}"
@@ -113,6 +128,12 @@ services:
     labels:
       traefik.enable: "false"
       com.centurylinklabs.watchtower.enable: "false"
+
+    # Einzige benötigte Capability: Binden der Ports 80/443.
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
 
     security_opt:
       - no-new-privileges:true

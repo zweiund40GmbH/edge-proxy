@@ -26,9 +26,11 @@ Der Anfrageweg lautet: Client → Port 80/443 → Traefik → Anwendungscontaine
 
 Traefik hat den festen Containernamen `edge-traefik`. Anwendungen, die die Client-Adresse aus `X-Forwarded-For` lesen, sollten nur diesem Absender vertrauen: Hostname `edge-traefik` (per Docker-DNS im Netzwerk `edge` auflösbar) statt einer IP-Adresse, die sich bei jedem Neustart ändern kann, und nicht das ganze Netzwerk `edge` – jeder Container darin könnte den Header sonst fälschen. Der Dienstname `traefik` ist dafür nicht geeignet, weil ihn jeder Stack im Netzwerk `edge` ebenfalls tragen kann. Der feste Name verhindert mehrere Traefik-Instanzen desselben Stacks auf einem Host.
 
-Traefik greift über `socket-proxy:2375` auf die Docker-API zu. Der Socket-Proxy hat keinen veröffentlichten Host-Port und hängt nicht im Anwendungsnetz. `POST=0` beschränkt ihn auf GET/HEAD. Container-Metadaten können trotzdem sensible Informationen enthalten; dies ist keine vollständige Geheimnis-Isolation.
+Traefik greift über `socket-proxy:2375` auf die Docker-API zu. Der Socket-Proxy hat keinen veröffentlichten Host-Port und hängt nicht im Anwendungsnetz. `POST=0` beschränkt ihn auf GET/HEAD. Sein Root-Dateisystem ist schreibgeschützt (`read_only`, nur `/run` und `/tmp` als tmpfs). Container-Metadaten können trotzdem sensible Informationen enthalten; dies ist keine vollständige Geheimnis-Isolation.
 
-Watchtower benötigt zum Ersetzen von Containern Schreibzugriff und erhält deshalb den Docker-Socket direkt. Ein Socket-Mount mit `:ro` allein würde API-Schreiboperationen nicht verhindern.
+Traefik läuft mit `cap_drop: ALL` und nur `NET_BIND_SERVICE` sowie `no-new-privileges`. `--global.aliasheadersstrategy=delete` entfernt Request-Header, deren Name einen anderen Header imitiert (etwa `X_Forwarded_For` statt `X-Forwarded-For`). CGI-, PHP- oder WSGI-Backends würden solche Header sonst wie die von Traefik gesetzten lesen, Clients könnten sie also fälschen.
+
+Watchtower benötigt zum Ersetzen von Containern Schreibzugriff und erhält deshalb den Docker-Socket direkt. Ein Socket-Mount mit `:ro` allein würde API-Schreiboperationen nicht verhindern. Schreibzugriff auf den Docker-Socket entspricht faktisch Root-Rechten auf dem Host; Watchtower deshalb nur starten, wenn automatische Updates tatsächlich gebraucht werden.
 
 Das externe Bridge-Netzwerk verbindet Compose-Projekte auf **demselben Docker-Host**. Es verbindet keine unterschiedlichen Server. Alle Dienste in `edge` können grundsätzlich miteinander kommunizieren. Interne Dienste wie Redis gehören normalerweise nur ins jeweilige Anwendungsnetz.
 
