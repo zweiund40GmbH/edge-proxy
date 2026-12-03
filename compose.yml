@@ -44,7 +44,7 @@ services:
       com.centurylinklabs.watchtower.enable: "false"
 
     security_opt:
-      - no-new-privileges:true
+      - no-new-privileges:${EDGE_NO_NEW_PRIVILEGES:-true}
 
     logging: *default-logging
 
@@ -136,7 +136,7 @@ services:
       - NET_BIND_SERVICE
 
     security_opt:
-      - no-new-privileges:true
+      - no-new-privileges:${EDGE_NO_NEW_PRIVILEGES:-true}
 
     logging: *default-logging
 

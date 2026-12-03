@@ -28,7 +28,7 @@ Traefik hat den festen Containernamen `edge-traefik`. Anwendungen, die die Clien
 
 Traefik greift über `socket-proxy:2375` auf die Docker-API zu. Der Socket-Proxy hat keinen veröffentlichten Host-Port und hängt nicht im Anwendungsnetz. `POST=0` beschränkt ihn auf GET/HEAD. Sein Root-Dateisystem ist schreibgeschützt (`read_only`, nur `/run` und `/tmp` als tmpfs). Container-Metadaten können trotzdem sensible Informationen enthalten; dies ist keine vollständige Geheimnis-Isolation.
 
-Traefik läuft mit `cap_drop: ALL` und nur `NET_BIND_SERVICE` sowie `no-new-privileges`. `--global.aliasheadersstrategy=delete` entfernt Request-Header, deren Name einen anderen Header imitiert (etwa `X_Forwarded_For` statt `X-Forwarded-For`). CGI-, PHP- oder WSGI-Backends würden solche Header sonst wie die von Traefik gesetzten lesen, Clients könnten sie also fälschen.
+Traefik läuft mit `cap_drop: ALL` und nur `NET_BIND_SERVICE` sowie `no-new-privileges` (abschaltbar per `EDGE_NO_NEW_PRIVILEGES=false`, siehe [Docker als Snap](#docker-als-snap)). `--global.aliasheadersstrategy=delete` entfernt Request-Header, deren Name einen anderen Header imitiert (etwa `X_Forwarded_For` statt `X-Forwarded-For`). CGI-, PHP- oder WSGI-Backends würden solche Header sonst wie die von Traefik gesetzten lesen, Clients könnten sie also fälschen.
 
 Watchtower benötigt zum Ersetzen von Containern Schreibzugriff und erhält deshalb den Docker-Socket direkt. Ein Socket-Mount mit `:ro` allein würde API-Schreiboperationen nicht verhindern. Schreibzugriff auf den Docker-Socket entspricht faktisch Root-Rechten auf dem Host; Watchtower deshalb nur starten, wenn automatische Updates tatsächlich gebraucht werden.
 
@@ -458,12 +458,23 @@ Die Registry-Datei muss auf dem Host existieren, auf dem der Stack läuft; Porta
 | Anwendung landet im falschen Backend | Überlappende Regeln und Prioritäten prüfen |
 | Watchtower startet nicht | Stack aus `watchtower.compose.yml` gestartet? Registry-Datei vorhanden und tatsächlich eine Datei? |
 | Watchtower aktualisiert nicht | Label, Registry-Anmeldung, Image-Tag und Logs prüfen |
+| `exec /entrypoint.sh: operation not permitted`, Container in Neustartschleife | Docker als Snap installiert, siehe [Docker als Snap](#docker-als-snap) |
 
 Netzwerkzugehörigkeit prüfen:
 
 ```bash
 docker network inspect edge
 ```
+
+### Docker als Snap
+
+Bei Docker aus dem Snap (`snap list docker`) verbietet das AppArmor-Profil `snap.docker.dockerd` den Start von Containern mit `no-new-privileges`. Alle Container dieser Stacks hängen dann mit `exec /entrypoint.sh: operation not permitted` in einer Neustartschleife. Das Kernel-Log bestätigt es:
+
+```bash
+journalctl -k | grep 'info="no new privs"'
+```
+
+Abhilfe: in der `.env` beider Stacks `EDGE_NO_NEW_PRIVILEGES=false` setzen. Die übrige Härtung bleibt aktiv. Dauerhaft besser ist Docker aus dem offiziellen apt-Repository; Snap-Docker startet außerdem bei automatischen Snap-Updates den Daemon neu.
 
 ## Referenzen
 
