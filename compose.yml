@@ -38,7 +38,7 @@ services:
     logging: *default-logging
 
   traefik:
-    image: traefik:v3.7.14
+    image: traefik:v3.7.20
     restart: unless-stopped
 
     # Fester, eindeutiger Name: Anwendungen im Netz edge erreichen Traefik darüber per Docker-DNS,
