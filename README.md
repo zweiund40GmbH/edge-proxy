@@ -326,7 +326,9 @@ docker compose --profile updates pull watchtower
 docker compose --profile updates up -d watchtower
 ```
 
-Bei fest gepinnten Images zuerst das gewünschte Tag in `compose.yml` ändern. Der Socket-Proxy verwendet in der Ausgangskonfiguration `latest`: ein bewusstes `pull` kann dort eine neue Version laden. Für vollständig reproduzierbare Deployments auch diesen auf ein geprüftes Tag oder einen Digest festlegen.
+Alle Images sind auf feste Tags gepinnt; zum Aktualisieren zuerst das gewünschte Tag in der Compose-Datei ändern. Der Socket-Proxy kommt aus GHCR (`ghcr.io/tecnativa/docker-socket-proxy`), weil Upstream die Docker-Hub-Tags außer `latest` als veraltet kennzeichnet. Für vollständig reproduzierbare Deployments Tags zusätzlich per Digest festlegen.
+
+Sicherheitsupdates regelmäßig prüfen, insbesondere die [Traefik Security Advisories](https://github.com/traefik/traefik/security/advisories). Patch-Releases innerhalb einer Minor-Version (z. B. `v3.7.x`) sind normalerweise ohne Konfigurationsänderung einspielbar; vor einem Minor-Wechsel den Migrationsleitfaden lesen.
 
 Der Healthcheck prüft Traefiks Ping-Endpunkt, nicht sämtliche Backends und Zertifikate. Docker Compose startet einen lediglich als `unhealthy` markierten Container nicht allein aufgrund dieses Zustands automatisch neu.
 
