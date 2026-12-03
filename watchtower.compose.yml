@@ -1,0 +1,57 @@
+name: edge-updates
+
+# Optionaler, eigenständiger Stack für automatische Container-Updates.
+# Getrennt vom Edge-Stack, damit er bewusst gestartet wird – auch in Portainer,
+# das beim Stack-Deploy keine Compose-Profile aktivieren kann.
+# Verwaltet freigegebene Container auf dem gesamten Docker-Host.
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "50m"
+    max-file: "5"
+
+services:
+  watchtower:
+    image: nickfedor/watchtower:1.23.1
+    restart: unless-stopped
+
+    environment:
+      TZ: Europe/Berlin
+
+      WATCHTOWER_LABEL_ENABLE: "true"
+      WATCHTOWER_POLL_INTERVAL: "${WATCHTOWER_POLL_INTERVAL:-300}"
+      WATCHTOWER_CLEANUP: "true"
+
+      WATCHTOWER_NOTIFICATION_URL: "${WATCHTOWER_NOTIFICATION_URL:-}"
+
+    volumes:
+      # Watchtower muss Container ersetzen können und benötigt
+      # deshalb direkten, schreibfähigen Docker-API-Zugriff.
+      # Das entspricht faktisch Root-Rechten auf dem Host.
+      - /var/run/docker.sock:/var/run/docker.sock
+
+      # Registry-Zugang für deine privaten Images.
+      - type: bind
+        source: ${DOCKER_AUTH_CONFIG:-/root/.docker/config.json}
+        target: /config.json
+        read_only: true
+        bind:
+          create_host_path: false
+
+    networks:
+      - updater
+
+    labels:
+      traefik.enable: "false"
+      com.centurylinklabs.watchtower.enable: "false"
+
+    security_opt:
+      - no-new-privileges:true
+
+    logging: *default-logging
+
+networks:
+  # Ausgehender Zugriff für Watchtower auf Registries und Benachrichtigungen.
+  updater:
+    driver: bridge

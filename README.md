@@ -1,6 +1,6 @@
 # Edge-Stack: Traefik und optionale Container-Updates
 
-Eigenständiger Docker-Compose-Stack für labelbasiertes Reverse-Proxy-Routing, automatische TLS-Zertifikate und optionale Container-Updates. Die verwendeten Image-Versionen stehen in `compose.yml`.
+Eigenständiger Docker-Compose-Stack für labelbasiertes Reverse-Proxy-Routing und automatische TLS-Zertifikate, dazu ein optionaler, separater Stack für Container-Updates. Die verwendeten Image-Versionen stehen in `compose.yml` und `watchtower.compose.yml`.
 
 ## Zweck
 
@@ -16,10 +16,10 @@ Der Stack veröffentlicht TCP-Port 80 und 443. Anwendungen und ihre Routing-Rege
 | --- | --- |
 | `traefik` | HTTP-/HTTPS-Routing, TLS-Terminierung, Zertifikate und Access-Logs |
 | `socket-proxy` | Beschränkt Traefiks Zugriff auf die Docker-API auf lesende Anfragen |
-| `watchtower` | Optional: ersetzt ausdrücklich freigegebene Container bei Image-Updates |
+| `watchtower` | Optional, eigener Stack `edge-updates` in `watchtower.compose.yml`: ersetzt ausdrücklich freigegebene Container bei Image-Updates |
 | `edge` | Externes gemeinsames Netzwerk für Traefik und veröffentlichte Anwendungsdienste |
 | `docker-api` | Internes Netzwerk nur für Traefik und Socket-Proxy |
-| `updater` | Separates Netzwerk mit ausgehendem Zugriff für Watchtower |
+| `updater` | Netzwerk des Watchtower-Stacks mit ausgehendem Zugriff |
 | `edge-certificates` | Persistentes Docker-Volume mit ACME-Konto und Zertifikaten |
 
 Der Anfrageweg lautet: Client → Port 80/443 → Traefik → Anwendungscontainer im Netzwerk `edge`.
@@ -40,7 +40,7 @@ Im Stack-Verzeichnis liegen `compose.yml`, `.env` und diese `README.md`. Alle fo
 
 Voraussetzungen:
 
-- Docker Engine und Docker Compose mit Unterstützung für Profile.
+- Docker Engine und Docker Compose v2 (Plugin `docker compose`).
 - Freie TCP-Ports 80 und 443 auf dem Host.
 - DNS-Einträge der veröffentlichten Domains zeigen auf den Server. Vorhandene AAAA-Einträge müssen ebenfalls korrekt erreichbar sein.
 - Firewall/NAT erlauben eingehendes HTTP und HTTPS.
@@ -262,7 +262,7 @@ Danach im Anwendungs-Stack:
 docker compose up -d api
 ```
 
-Voraussetzung: Watchtower läuft im Edge-Stack mit dem Profil `updates`. Mit `AUTOUPDATE_API=false` und erneutem `up -d api` wird die Freigabe wieder entfernt.
+Voraussetzung: Der Watchtower-Stack aus `watchtower.compose.yml` läuft. Mit `AUTOUPDATE_API=false` und erneutem `up -d api` wird die Freigabe wieder entfernt.
 
 ## Automatische Zertifikate
 
@@ -276,14 +276,24 @@ Nicht routinemäßig das Volume löschen oder `docker compose down -v` verwenden
 
 ## Watchtower: gezielte automatische Updates
 
-Watchtower ist optional und gehört zum Compose-Profil `updates`:
+Watchtower ist optional und läuft als eigener Compose-Stack `edge-updates` aus `watchtower.compose.yml`. Er liest dieselbe `.env`:
 
 ```bash
-docker compose --profile updates up -d
-docker compose --profile updates logs --tail=100 watchtower
+docker compose -f watchtower.compose.yml up -d
+docker compose -f watchtower.compose.yml logs --tail=100 watchtower
 ```
 
 Vorher eine bestehende Watchtower-Instanz auf demselben Host stoppen, damit nicht zwei Instanzen dieselben Container verwalten.
+
+Umstieg von der früheren Variante mit Compose-Profil `updates` im Edge-Stack – die alte Instanz zuerst entfernen:
+
+```bash
+docker rm -f edge-watchtower-1
+docker network rm edge_updater
+docker compose -f watchtower.compose.yml up -d
+```
+
+Container- und Netzwerknamen vorher mit `docker ps -a` und `docker network ls` prüfen.
 
 Freigabe im Anwendungsdienst:
 
@@ -292,7 +302,7 @@ labels:
   com.centurylinklabs.watchtower.enable: "true"
 ```
 
-Ohne Freigabe wird ein Container nicht regulär für automatische Updates ausgewählt. Traefik, Socket-Proxy und Watchtower selbst sind in der Edge-Compose ausdrücklich ausgeschlossen. Der Updater arbeitet über Compose-Projektgrenzen hinweg auf dem gesamten Docker-Host.
+Ohne Freigabe wird ein Container nicht regulär für automatische Updates ausgewählt. Traefik, Socket-Proxy und Watchtower selbst sind per Label ausdrücklich ausgeschlossen. Der Updater arbeitet über Compose-Projektgrenzen hinweg auf dem gesamten Docker-Host.
 
 Die Registry-Datei wird als `/config.json` eingebunden und muss vorhanden sein. Eine Datei, die lediglich einen auf dem Host installierten Credential-Helper referenziert, reicht im Container nicht zwangsläufig aus.
 
@@ -300,13 +310,12 @@ Watchtower prüft das konfigurierte Image/Tag auf eine neue Image-Version. Ein f
 
 Container-Austausch kann laufende MQTT-, gRPC- und SSE-Verbindungen unterbrechen. Automatische Updates sind kein garantiert unterbrechungsfreies Deployment. `WATCHTOWER_CLEANUP=true` kann alte Images entfernen; deshalb für Rollbacks die bisherige Version auch in der Registry verfügbar halten.
 
-Watchtower ausdrücklich anhalten:
+Watchtower ausdrücklich anhalten bzw. entfernen:
 
 ```bash
-docker compose --profile updates stop watchtower
+docker compose -f watchtower.compose.yml stop
+docker compose -f watchtower.compose.yml down
 ```
-
-Das Weglassen von `--profile updates` bei einem späteren `up -d` beendet eine bereits laufende Instanz nicht automatisch.
 
 ## Betrieb und manuelle Updates
 
@@ -324,8 +333,8 @@ docker compose pull traefik socket-proxy
 docker compose up -d traefik socket-proxy
 
 # Optional auch Watchtower kontrolliert aktualisieren
-docker compose --profile updates pull watchtower
-docker compose --profile updates up -d watchtower
+docker compose -f watchtower.compose.yml pull
+docker compose -f watchtower.compose.yml up -d
 ```
 
 Alle Images sind auf feste Tags gepinnt; zum Aktualisieren zuerst das gewünschte Tag in der Compose-Datei ändern. Der Socket-Proxy kommt aus GHCR (`ghcr.io/tecnativa/docker-socket-proxy`), weil Upstream die Docker-Hub-Tags außer `latest` als veraltet kennzeichnet. Für vollständig reproduzierbare Deployments Tags zusätzlich per Digest festlegen.
@@ -387,7 +396,7 @@ Nicht in ein aktiv beschriebenes Zertifikatsvolume zurückspielen. Diese lokale 
 | Docker-API meldet 403 | Freigaben und Logs des Socket-Proxys prüfen; nicht pauschal Schreibzugriff aktivieren |
 | Änderungen an `.env` greifen nicht | Im betroffenen Stack `docker compose up -d` statt nur `restart` ausführen |
 | Anwendung landet im falschen Backend | Überlappende Regeln und Prioritäten prüfen |
-| Watchtower startet nicht | Profil aktiviert? Registry-Datei vorhanden und tatsächlich eine Datei? |
+| Watchtower startet nicht | Stack aus `watchtower.compose.yml` gestartet? Registry-Datei vorhanden und tatsächlich eine Datei? |
 | Watchtower aktualisiert nicht | Label, Registry-Anmeldung, Image-Tag und Logs prüfen |
 
 Netzwerkzugehörigkeit prüfen:

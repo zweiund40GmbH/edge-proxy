@@ -140,46 +140,6 @@ services:
 
     logging: *default-logging
 
-  # Optional: Start mit --profile updates.
-  # Verwaltet freigegebene Container auf dem gesamten Docker-Host.
-  watchtower:
-    image: nickfedor/watchtower:1.23.1
-    restart: unless-stopped
-
-    profiles:
-      - updates
-
-    environment:
-      TZ: Europe/Berlin
-
-      WATCHTOWER_LABEL_ENABLE: "true"
-      WATCHTOWER_POLL_INTERVAL: "${WATCHTOWER_POLL_INTERVAL:-300}"
-      WATCHTOWER_CLEANUP: "true"
-
-      WATCHTOWER_NOTIFICATION_URL: "${WATCHTOWER_NOTIFICATION_URL:-}"
-
-    volumes:
-      # Watchtower muss Container ersetzen können und benötigt
-      # deshalb direkten, schreibfähigen Docker-API-Zugriff.
-      - /var/run/docker.sock:/var/run/docker.sock
-
-      # Registry-Zugang für deine privaten Images.
-      - type: bind
-        source: ${DOCKER_AUTH_CONFIG:-/root/.docker/config.json}
-        target: /config.json
-        read_only: true
-        bind:
-          create_host_path: false
-
-    networks:
-      - updater
-
-    labels:
-      traefik.enable: "false"
-      com.centurylinklabs.watchtower.enable: "false"
-
-    logging: *default-logging
-
 volumes:
   certificates:
     name: edge-certificates
@@ -193,7 +153,3 @@ networks:
   # Nur Traefik und Socket-Proxy.
   docker-api:
     internal: true
-
-  # Ausgehender Zugriff für Watchtower auf Registries und Benachrichtigungen.
-  updater:
-    driver: bridge
